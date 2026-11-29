@@ -231,7 +231,55 @@ button[kind="primary"],button[data-testid="stBaseButton-primary"],button[data-te
 .bl-loader p{color:#c4b5fd;margin-top:.6rem;font-size:.9rem;}
 @keyframes blbounce{0%,80%,100%{transform:scale(.5);opacity:.5}40%{transform:scale(1.15);opacity:1}}
 [data-testid="stSpinner"] *{color:#c4b5fd !important;}
-@media (max-width:900px){.hero h1{font-size:2.1rem}.bl-cover-lg{height:320px}.block-container{padding-left:1rem;padding-right:1rem}}
+@media (max-width:900px){
+  .hero h1{font-size:2.1rem}.bl-cover-lg{height:320px}
+  .block-container{padding-left:1rem;padding-right:1rem}
+}
+/* Responsive tablet + phone layout */
+@media (max-width:768px){
+  .block-container{padding:1rem .85rem 2rem .85rem;max-width:100%;}
+  .hero{padding:1.35rem 1.1rem;border-radius:20px;}
+  .hero h1{font-size:clamp(1.65rem,6vw,2.25rem);line-height:1.18;}
+  .hero p{font-size:1rem;line-height:1.5;}
+  .bl-h2{font-size:1.3rem;}
+  .bl-sub{font-size:.88rem;}
+  .bl-cover{height:190px;}
+  .bl-cover-lg{height:280px;}
+  .bl-card{padding:.7rem;border-radius:15px;}
+  .kpi{padding:.8rem;border-radius:14px;}
+  .kpi-v{font-size:1.35rem;overflow-wrap:anywhere;}
+  [data-testid="stHorizontalBlock"]{gap:.65rem;flex-wrap:wrap;}
+  [data-testid="stHorizontalBlock"]>[data-testid="column"]{min-width:min(100%,260px);flex:1 1 240px;}
+  [data-testid="stDataFrame"], [data-testid="stTable"]{max-width:100%;overflow-x:auto;}
+  .stTabs [data-baseweb="tab-list"]{gap:.2rem;overflow-x:auto;flex-wrap:nowrap;}
+  .stTabs [data-baseweb="tab"]{white-space:nowrap;padding:.55rem .7rem;font-size:.86rem;}
+  .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button,.stLinkButton>a{min-height:44px;font-size:.92rem;}
+  .stTextInput input,.stNumberInput input,textarea,div[data-baseweb="select"]{font-size:16px !important;}
+  [data-testid="stSidebar"]{min-width:min(86vw,320px);}
+}
+@media (max-width:480px){
+  .block-container{padding:.75rem .65rem 1.5rem .65rem;}
+  .hero{padding:1.1rem .9rem;margin-bottom:.75rem;}
+  .hero h1{font-size:1.65rem;}
+  .hero p{font-size:.92rem;}
+  h1{font-size:1.55rem !important;} h2{font-size:1.3rem !important;} h3{font-size:1.1rem !important;}
+  .bl-cover{height:165px;}
+  .bl-cover-sm{height:110px;width:76px;}
+  .bl-cover-lg{height:230px;}
+  .bl-title{font-size:.9rem;}
+  .glass{padding:.85rem;border-radius:15px;}
+  .kpi-v{font-size:1.2rem;}
+  .kpi-l{font-size:.78rem;}
+  [data-testid="stHorizontalBlock"]>[data-testid="column"]{min-width:100%;flex:1 1 100%;}
+  .stTabs [data-baseweb="tab"]{font-size:.8rem;padding:.5rem .55rem;}
+  [data-testid="stPlotlyChart"], [data-testid="stImage"]{max-width:100%;}
+  .stMarkdown, .stCaption{overflow-wrap:anywhere;}
+}
+/* Respect reduced-motion preferences and keep touch interactions comfortable */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;scroll-behavior:auto !important;transition-duration:.01ms !important;}
+  .bl-card:hover,.stButton>button:hover{transform:none;}
+}
 </style>
 """
 LOADER_HTML = ('<div class="bl-loader"><div><span></span><span></span><span></span></div>'
