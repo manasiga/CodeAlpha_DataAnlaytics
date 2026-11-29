@@ -1,6 +1,8 @@
 # =====================================================================
 # BookLens - Discover Books. Explore Data. Understand Insights.
 # A worldwide book discovery and analytics platform built with Streamlit.
+# Includes a Web Scraping section (books.toscrape.com, Requests + BeautifulSoup)
+# that is kept completely separate from the Google Books / Open Library search.
 # Run with:  streamlit run app.py
 # =====================================================================
 
@@ -22,6 +24,7 @@ import warnings
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from itertools import zip_longest
+from urllib.parse import urljoin
 
 import matplotlib
 
@@ -79,6 +82,8 @@ SECTIONS = [
     ("Trending Books", "Trending", "🔥", "Popularity ranking from ratings data"),
     ("Book Analytics", "Analytics", "📈", "Charts and statistics for your dataset"),
     ("Sentiment Analysis", "Sentiment", "💬", "Analyze descriptions and your own reviews"),
+    ("Reports", "Reports", "📄", "Download and review your collected book data"),
+    ("Web Scraping", "Scraping", "🕸️", "Scrape books.toscrape.com with Requests and BeautifulSoup"),
 ]
 SECTION_NAMES = [s[0] for s in SECTIONS]
 SECTION_INFO = {s[0]: s for s in SECTIONS}
@@ -126,6 +131,9 @@ UI_DEFAULTS = {
     "f_type": "Keywords", "f_query": "", "f_author": "", "f_category": "Any", "f_lang": "Any",
     "f_country": "Any", "c_sort": "Relevance", "c_dir": "Ascending", "c_rating": 0.0,
     "c_pmin": 0, "c_pmax": 0, "c_ymin": 0, "c_ymax": 0, "tr_min": 0, "rl_filter": "All", "tw_q": "",
+    # Web Scraping section
+    "sc_scope": "All categories", "sc_cats": [], "sc_pages": 0, "sc_merge": False, "sc_q": "",
+    "sc_fcat": "All", "sc_frating": 0, "sc_sort": "Scraped order", "sc_gpage": 1,
 }
 
 # =====================================================================
@@ -148,6 +156,10 @@ header[data-testid="stHeader"]{background:transparent;}
 .block-container{padding-top:1.1rem;max-width:1300px;}
 h1,h2,h3,h4{font-family:'Sora',sans-serif;color:#f3ecff;letter-spacing:-.01em;}
 [data-testid="stSidebar"]{background:linear-gradient(180deg,#1b0c40,#0e0623);border-right:1px solid rgba(196,181,253,.16);}
+.side-group{font-family:'Sora',sans-serif;font-size:.69rem;letter-spacing:.12em;color:#a78bfa;font-weight:800;margin:1.05rem .2rem .45rem;padding-top:.45rem;border-top:1px solid rgba(196,181,253,.13);}
+.side-foot{font-size:.72rem;color:#8b7ab8;text-align:center;padding:1.2rem .2rem .3rem;}
+[data-testid="stSidebar"] .stButton>button{justify-content:flex-start;text-align:left;min-height:2.45rem;padding:.48rem .7rem;font-size:.88rem;}
+[data-testid="stSidebar"] .stButton>button p{width:100%;text-align:left;}
 [data-testid="stSidebar"] [role="radiogroup"] label{background:rgba(255,255,255,.05);border:1px solid rgba(196,181,253,.18);border-radius:12px;padding:.55rem .8rem;margin-bottom:.4rem;transition:all .15s ease;}
 [data-testid="stSidebar"] [role="radiogroup"] label:hover{background:rgba(139,92,246,.28);border-color:#c4b5fd;}
 [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked){background:linear-gradient(135deg,#8b5cf6,#6d28d9);border-color:#e9ddff;}
@@ -219,7 +231,7 @@ button[kind="primary"],button[data-testid="stBaseButton-primary"],button[data-te
 .bl-loader p{color:#c4b5fd;margin-top:.6rem;font-size:.9rem;}
 @keyframes blbounce{0%,80%,100%{transform:scale(.5);opacity:.5}40%{transform:scale(1.15);opacity:1}}
 [data-testid="stSpinner"] *{color:#c4b5fd !important;}
-@media (max-width:900px){.hero h1{font-size:2.1rem}.bl-cover-lg{height:320px}}
+@media (max-width:900px){.hero h1{font-size:2.1rem}.bl-cover-lg{height:320px}.block-container{padding-left:1rem;padding-right:1rem}}
 </style>
 """
 LOADER_HTML = ('<div class="bl-loader"><div><span></span><span></span><span></span></div>'
@@ -726,6 +738,69 @@ def register_book(b):
 
 
 # =====================================================================
+# DEMO DATA — used only when no saved or imported books exist yet.
+# These clearly labelled sample records make the first launch explorable.
+# They remain in the same shared pool so every page uses the same dataset.
+# =====================================================================
+DEMO_BOOKS = [
+    ("The Alchemist", "Paulo Coelho", "Fiction", 1988, 208, 4.7, 125000,
+     "9780061122415", "A young shepherd travels in search of a hidden treasure and discovers lessons about purpose, courage and listening to one's heart."),
+    ("Atomic Habits", "James Clear", "Self-Help", 2018, 320, 4.8, 98000,
+     "9780735211292", "A practical guide to building good habits, breaking unhelpful routines and improving through small, consistent changes."),
+    ("Wings of Fire", "A. P. J. Abdul Kalam", "Biography", 1999, 180, 4.6, 42000,
+     "9788173711466", "The autobiography of A. P. J. Abdul Kalam, tracing his childhood, education and journey as a scientist and national leader."),
+    ("The Psychology of Money", "Morgan Housel", "Business", 2020, 256, 4.7, 76000,
+     "9780857197689", "Short stories explore how people think about money, risk, wealth and long-term financial decisions."),
+    ("Clean Code", "Robert C. Martin", "Technology", 2008, 464, 4.5, 55000,
+     "9780132350884", "A software craftsmanship guide focused on readable code, meaningful names, simple functions and maintainable design."),
+    ("Ponniyin Selvan: Book 1", "Kalki Krishnamurthy", "History", 1950, 420, 4.8, 25000,
+     "9788177201230", "A historical adventure set in the Chola kingdom, filled with political intrigue, journeys and memorable characters."),
+    ("Ikigai", "Héctor García and Francesc Miralles", "Self-Help", 2016, 208, 4.4, 68000,
+     "9780143130727", "An accessible exploration of the Japanese idea of ikigai and the routines, relationships and purpose that support a meaningful life."),
+    ("A Brief History of Time", "Stephen Hawking", "Science", 1988, 256, 4.5, 39000,
+     "9780553380163", "An introduction to cosmology that discusses the universe, black holes, time and major questions in modern physics."),
+    ("The Hobbit", "J. R. R. Tolkien", "Fantasy", 1937, 310, 4.7, 87000,
+     "9780547928227", "Bilbo Baggins leaves his comfortable home and joins a company of dwarves on an unexpected quest."),
+    ("Deep Work", "Cal Newport", "Productivity", 2016, 296, 4.5, 33000,
+     "9781455586691", "A guide to focused work and reducing distraction to produce valuable results in a demanding digital world."),
+    ("The Guide", "R. K. Narayan", "Fiction", 1958, 220, 4.2, 12000,
+     "9780140185508", "A former tourist guide finds himself in an unexpected role in a small South Indian town."),
+    ("Introduction to Algorithms", "Thomas H. Cormen et al.", "Computers", 2009, 1312, 4.6, 27000,
+     "9780262033848", "A comprehensive textbook covering algorithm design, analysis, data structures and computational problem solving."),
+]
+
+
+def seed_demo_data():
+    """Ensure labelled demo books exist without duplicating real saved records."""
+    ss = st.session_state
+    seeded = []
+    for idx, row in enumerate(DEMO_BOOKS, start=1):
+        title, author, category, year, pages, rating, count, isbn, description = row
+        demo_id = f"demo:{idx}"
+        # Keep existing real records untouched if they already represent this book.
+        if demo_id in ss.pool or isbn in ss.isbn_idx:
+            continue
+        b = blank_book()
+        b.update({
+            "id": demo_id, "title": title, "authors": [author], "isbn": isbn,
+            "isbns": [isbn], "category": category, "description": description,
+            "year": year, "publisher": "BookLens Demo Catalogue", "language": "English",
+            "language_code": "en", "pages": pages, "rating": rating,
+            "ratings_count": count,
+            "cover_url": f"https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg",
+            "details_url": f"https://openlibrary.org/isbn/{isbn}",
+            "source": "Demo sample data", "price": None, "currency": None, "price_type": None,
+        })
+        finalize(b)
+        target = register_book(b)
+        seeded.append(target)
+    if seeded:
+        db_save_books(seeded)
+    ss.demo_data_loaded = bool(seeded) or any(str(b.get("source", "")).startswith("Demo sample") for b in ss.pool.values())
+    return bool(seeded)
+
+
+# =====================================================================
 # 7. BOOK COVER HANDLING
 # =====================================================================
 def cover_ok(url):
@@ -933,6 +1008,8 @@ def init_state():
     ss.user_reviews, ss.ui_store, ss.imported_files = [], {}, set()
     for b in db_load_books():
         register_book(b)
+    # First-time visitors see a populated, clearly labelled demo dataset immediately.
+    seed_demo_data()
     ss._init = True
 
 
@@ -1010,34 +1087,44 @@ def remove_reading(bid):
     st.toast("Removed from reading list")
 
 
-def render_nav_bar():
+def navigate_to(section):
+    """Navigate from the sidebar and keep the legacy page switch in sync."""
+    st.session_state.page_nav = "🏠 Home"
+    go(section)
+
+
+def navigate_dashboard():
+    st.session_state.page_nav = "📊 Dashboard"
+
+
+def render_sidebar_navigation():
     ss = st.session_state
-    i = SECTION_NAMES.index(ss.section)
-    prev_name = SECTION_NAMES[i - 1] if i > 0 else None
-    next_name = SECTION_NAMES[i + 1] if i < len(SECTION_NAMES) - 1 else None
-    c1, c2, c3 = st.columns([1.3, 4, 1.3])
-    c1.button(f"← {SECTION_INFO[prev_name][1]}" if prev_name else "← Back", key="nav_back",
-              disabled=prev_name is None, on_click=go, args=(prev_name or SECTION_NAMES[0],))
-    crumb = "BookLens › Home" if ss.section == "Home" else f"BookLens › Home › <b>{e(ss.section)}</b>"
-    sel = get_book(ss.selected_id) if ss.selected_id else None
-    if ss.section == "Book Details" and sel:
-        crumb += f" › {e(sel['title'][:50])}"
-    trail = " → ".join(SECTION_INFO[s][1] for s in ss.nav_history[-5:])
-    c2.markdown(
-        f'<div class="bl-navmid"><div class="bl-crumb">{crumb}</div>'
-        f'<div class="bl-sectitle">{SECTION_INFO[ss.section][2]} {e(ss.section)}</div>'
-        f'<span class="bl-pill">Section {i + 1} of {len(SECTION_NAMES)}</span>'
-        f'<div class="bl-trail">Visited: {e(trail)}</div></div>', unsafe_allow_html=True)
-    c3.button(f"{SECTION_INFO[next_name][1]} →" if next_name else "Next →", key="nav_next",
-              disabled=next_name is None, on_click=go, args=(next_name or SECTION_NAMES[-1],))
-    for row in (0, 1):
-        cols = st.columns(6)
-        for j, col in enumerate(cols):
-            idx = row * 6 + j
-            name = SECTION_NAMES[idx]
-            col.button(f"{SECTION_INFO[name][2]} {SECTION_INFO[name][1]}", key=f"menu_{idx}",
-                       type="primary" if name == ss.section else "secondary", on_click=go, args=(name,))
-    st.markdown("<div style='height:.4rem'></div>", unsafe_allow_html=True)
+    with st.sidebar:
+        st.markdown(f'<div class="bl-brand">📚 {APP_NAME}</div><div class="bl-brand-sub">{TAGLINE}</div>',
+                    unsafe_allow_html=True)
+        st.caption("MAIN MENU")
+        st.button("📊  Dashboard", key="side_dashboard", use_container_width=True,
+                  type="primary" if ss.page_nav == "📊 Dashboard" else "secondary",
+                  on_click=navigate_dashboard)
+        st.button("🏠  Home", key="side_home", use_container_width=True,
+                  type="primary" if ss.page_nav != "📊 Dashboard" and ss.section == "Home" else "secondary",
+                  on_click=navigate_to, args=("Home",))
+
+        groups = {
+            "DISCOVER": ["Explore Worldwide Books", "Book Details", "Book Recommendations", "Top Rated Books", "Trending Books"],
+            "MY LIBRARY": ["Wishlist", "Recently Viewed", "Book Comparison", "Reading List"],
+            "INSIGHTS & TOOLS": ["Book Analytics", "Sentiment Analysis", "Web Scraping", "Reports"],
+        }
+        for heading, names in groups.items():
+            st.markdown(f'<div class="side-group">{heading}</div>', unsafe_allow_html=True)
+            for name in names:
+                info = SECTION_INFO[name]
+                active = ss.page_nav != "📊 Dashboard" and ss.section == name
+                st.button(f"{info[2]}  {name}", key=f"side_{info[1]}", use_container_width=True,
+                          type="primary" if active else "secondary",
+                          on_click=navigate_to, args=(name,))
+        st.markdown("<div class='side-foot'>BookLens · Discover • Explore • Understand</div>",
+                    unsafe_allow_html=True)
 
 
 # =====================================================================
@@ -2075,6 +2162,34 @@ def data_tools(ctx):
 
 
 # =====================================================================
+# REPORTS
+# =====================================================================
+def render_reports():
+    section_header("Reports", "Review and export the same shared dataset used across BookLens.")
+    df = export_df()
+    if df.empty:
+        st.info("No book records are available yet. Import a CSV or search for books to build your report.")
+        data_tools("reports_empty")
+        return
+    st.markdown('<div class="bl-note"><b>Data transparency:</b> sample records are labelled “Demo sample data”. '
+                'They are included to make the first launch explorable and can be replaced by real collected data.</div>',
+                unsafe_allow_html=True)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.markdown(kpi("Books", f"{len(df):,}"), unsafe_allow_html=True)
+    c2.markdown(kpi("Authors", f"{df['Author'].nunique():,}"), unsafe_allow_html=True)
+    c3.markdown(kpi("Categories", f"{df['Category'].nunique():,}"), unsafe_allow_html=True)
+    c4.markdown(kpi("Rated books", f"{df['Rating'].notna().sum():,}"), unsafe_allow_html=True)
+    source_counts = df["API Source"].fillna("Unknown").value_counts().rename_axis("Source").reset_index(name="Books")
+    st.markdown("### Dataset source summary")
+    st.dataframe(source_counts, hide_index=True, use_container_width=True)
+    st.markdown("### Book records")
+    st.dataframe(df[["Title", "Author", "Category", "Publication Year", "Rating", "Price", "Currency", "Price Type", "API Source"]],
+                 hide_index=True, use_container_width=True)
+    st.markdown("### Export report")
+    data_tools("reports")
+
+
+# =====================================================================
 # 23. DASHBOARD
 # =====================================================================
 def clear_cache_records():
@@ -2090,7 +2205,7 @@ def render_dashboard():
     if df.empty:
         st.markdown('<div class="glass">Your dataset is empty. Search for books on the Home page to fill this dashboard.</div>',
                     unsafe_allow_html=True)
-        st.button("Go to Home", key="dash_home", on_click=lambda: st.session_state.update(page_nav="🏠 Home"))
+        st.button("Go to Home", key="dash_home", on_click=navigate_to, args=("Home",))
         with st.expander("📁 Import a CSV"):
             data_tools("dash_empty")
         return
@@ -2186,7 +2301,493 @@ def render_welcome():
     with st.expander("📁 Import a CSV or download your collected data"):
         data_tools("home")
     st.caption("Data sources: Google Books API and Open Library API. Covers: Open Library Covers API with Google Books "
-               "thumbnails as fallback. Estimated prices are always labelled and are never store prices.")
+               "thumbnails as fallback. Estimated prices are always labelled and are never store prices. "
+               "The Web Scraping section reads books.toscrape.com separately from these APIs.")
+
+
+# =====================================================================
+# 23B. WEB SCRAPING  (https://books.toscrape.com/)
+#      Python Requests + BeautifulSoup. This section is completely separate from the
+#      Google Books / Open Library search: scraped books live in their own Pandas
+#      DataFrame (st.session_state.scrape_df) and are never mixed into the worldwide
+#      search dataset, wishlist, reading list, analytics or recommendations.
+#
+#      How it works: the site lists every book inside one of its categories, and each
+#      category page is paginated (20 books per page, "next" link). The scraper reads
+#      the category list from the home page, then walks every selected category page by
+#      page. This gives the Category of every book without opening each product page.
+# =====================================================================
+SCRAPE_BASE = "https://books.toscrape.com/"
+SCRAPE_HOME = SCRAPE_BASE + "index.html"
+SCRAPE_DELAY = 0.1            # polite pause between page requests (seconds)
+SCRAPE_MAX_FAILS = 3          # consecutive failed pages before the crawl stops early
+SCRAPE_MAX_PAGES = 60         # hard safety cap on pages followed inside one category
+SCRAPE_GALLERY_PAGE = 12      # books per gallery page
+
+C_TITLE, C_PRICE, C_RATING, C_AVAIL = "Book Title", "Price (£)", "Rating", "Availability"
+C_URL, C_IMG, C_CAT = "Product URL", "Book Image URL", "Category"
+SCRAPE_COLUMNS = [C_TITLE, C_PRICE, C_RATING, C_AVAIL, C_URL, C_IMG, C_CAT]
+RATING_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
+SCRAPE_SORTS = ["Scraped order", "Title (A–Z)", "Price (low → high)", "Price (high → low)",
+                "Rating (high → low)"]
+
+
+class ScrapeError(Exception):
+    pass
+
+
+def new_scrape_session():
+    s = requests.Session()
+    s.headers.update(HTTP_HEADERS)
+    return s
+
+
+def scrape_get(session, url):
+    """Download one page (raw bytes) with a timeout, retries with back-off and error handling."""
+    last = "unknown error"
+    for attempt in range(3):
+        try:
+            r = session.get(url, timeout=HTTP_TIMEOUT)
+        except requests.Timeout:
+            last = "the request timed out"
+        except requests.RequestException:
+            last = "a network error occurred"
+        else:
+            code = r.status_code
+            if code == 200:
+                return r.content  # bytes: BeautifulSoup reads the page's own charset (keeps the £ sign intact)
+            if code == 429:
+                last = "the rate limit was reached"
+            elif code >= 500:
+                last = f"the server returned an error ({code})"
+            else:
+                raise ScrapeError(f"the page could not be loaded (HTTP {code})")
+        if attempt < 2:
+            time.sleep(0.6 * (attempt + 1))
+    raise ScrapeError(last)
+
+
+def scrape_text(node):
+    return re.sub(r"\s+", " ", node.get_text(" ")).strip() if node is not None else ""
+
+
+def scrape_price(text):
+    """'£51.77' (or mis-decoded 'Â£51.77') -> 51.77.  Returns None when there is no number."""
+    m = re.search(r"\d[\d,]*(?:\.\d+)?", text or "")
+    if not m:
+        return None
+    try:
+        return float(m.group(0).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def parse_listing(soup, page_url, category):
+    """Return (records, skipped) for every product shown on one listing page.
+    Missing fields become None; a product with neither title nor link is skipped."""
+    records, skipped = [], 0
+    for pod in soup.select("article.product_pod"):
+        try:
+            link = pod.select_one("h3 a")
+            if link is None:
+                link = pod.select_one("div.image_container a")
+            img = pod.select_one("img")
+            href = link.get("href") if link is not None else None
+            title = ((link.get("title") if link is not None else None) or scrape_text(link)
+                     or (img.get("alt") if img is not None else None) or "").strip() or None
+            url = safe_url(urljoin(page_url, href.strip()).split("#")[0]) if href else None
+            src = img.get("src") if img is not None else None
+            image = safe_url(urljoin(page_url, src.strip())) if src else None
+            rating = None
+            star = pod.select_one("p.star-rating")
+            if star is not None:
+                for cls in star.get("class") or []:
+                    if cls.lower() in RATING_WORDS:
+                        rating = RATING_WORDS[cls.lower()]
+            price = scrape_price(scrape_text(pod.select_one("p.price_color")))
+            avail = scrape_text(pod.select_one("p.availability")) or None
+        except Exception:
+            skipped += 1
+            continue
+        if not title and not url:
+            skipped += 1
+            continue
+        records.append({C_TITLE: title, C_PRICE: price, C_RATING: rating, C_AVAIL: avail,
+                        C_URL: url, C_IMG: image, C_CAT: category})
+    return records, skipped
+
+
+def next_page_url(soup, page_url):
+    a = soup.select_one("li.next a")
+    href = a.get("href") if a is not None else None
+    return urljoin(page_url, href.strip()) if href else None
+
+
+def page_total(soup):
+    m = re.search(r"of\s+(\d+)", scrape_text(soup.select_one("li.current")))
+    return int(m.group(1)) if m else 1
+
+
+def scrape_category_index(session=None):
+    """Read {category name: first page URL} from the Books to Scrape home page."""
+    sess = session or new_scrape_session()
+    soup = BeautifulSoup(scrape_get(sess, SCRAPE_HOME), "html.parser")
+    cats = {}
+    for a in soup.select('a[href*="category/books/"]'):
+        name, href = scrape_text(a), a.get("href")
+        if name and href:
+            cats.setdefault(name, urljoin(SCRAPE_HOME, href.strip()))
+    if not cats:
+        raise ScrapeError("no categories were found on the home page (the site layout may have changed)")
+    return cats
+
+
+def run_scrape(categories, max_pages=0, progress=None, session=None):
+    """Crawl {category name: first page URL}, following pagination.
+    max_pages limits the pages read per category (0 = all). progress(fraction, message) is optional.
+    Returns (records, report). A failing page is recorded and skipped; it never stops the whole crawl
+    unless SCRAPE_MAX_FAILS pages fail in a row (site down / blocked)."""
+    sess = session or new_scrape_session()
+    rep = {"categories": 0, "pages": 0, "listed": 0, "duplicates": 0, "skipped": 0,
+           "errors": [], "aborted": False, "seconds": 0.0}
+    rows, seen, fails, started = [], set(), 0, time.time()
+    n_cat = max(len(categories), 1)
+
+    def report(frac, msg):
+        if progress:
+            progress(frac, msg)
+
+    for ci, (cat, first_url) in enumerate(categories.items()):
+        url, visited, page_no, total = first_url, set(), 0, 1
+        rep["categories"] += 1
+        report(ci / n_cat, f"Category {ci + 1}/{n_cat}: {cat} · {len(rows):,} books so far")
+        while url and url not in visited and page_no < SCRAPE_MAX_PAGES:
+            if max_pages and page_no >= max_pages:
+                break
+            visited.add(url)
+            page_no += 1
+            try:
+                soup = BeautifulSoup(scrape_get(sess, url), "html.parser")
+            except ScrapeError as exc:
+                rep["errors"].append(f"{cat}, page {page_no}: {exc}")
+                fails += 1
+                break  # the "next" link lives on the page that failed, so stop this category
+            fails = 0
+            if page_no == 1:
+                total = page_total(soup)
+                if max_pages:
+                    total = min(total, max_pages)
+            recs, skipped = parse_listing(soup, url, cat)
+            if not recs and not skipped:
+                rep["errors"].append(f"{cat}, page {page_no}: no books were found on this page")
+            rep["pages"] += 1
+            rep["skipped"] += skipped
+            rep["listed"] += len(recs)
+            for rec in recs:  # avoid duplicate books (same product URL, or same title + category)
+                key = rec[C_URL] or f"{rec[C_TITLE]}|{cat}"
+                if key in seen:
+                    rep["duplicates"] += 1
+                    continue
+                seen.add(key)
+                rows.append(rec)
+            report((ci + min(page_no / max(total, 1), 1.0)) / n_cat,
+                   f"Category {ci + 1}/{n_cat}: {cat} · page {page_no}/{total} · {len(rows):,} books so far")
+            url = next_page_url(soup, url)
+            time.sleep(SCRAPE_DELAY)
+        if fails >= SCRAPE_MAX_FAILS:
+            rep["aborted"] = True
+            break
+    rep["seconds"] = round(time.time() - started, 1)
+    report(1.0, f"Finished · {len(rows):,} unique books")
+    return rows, rep
+
+
+# ---------- DataFrame helpers ----------
+def build_scrape_df(rows):
+    df = pd.DataFrame(rows, columns=SCRAPE_COLUMNS)
+    df[C_PRICE] = pd.to_numeric(df[C_PRICE], errors="coerce")
+    df[C_RATING] = pd.to_numeric(df[C_RATING], errors="coerce").astype("Int64")
+    return df
+
+
+def scrape_dedupe(df):
+    """Drop duplicate books: same product URL (or, without a URL, same title + category)."""
+    fallback = df[C_TITLE].fillna("") + "|" + df[C_CAT].fillna("")
+    key = df[C_URL].where(df[C_URL].notna(), fallback)
+    return df.loc[~key.duplicated()].reset_index(drop=True)
+
+
+def scrape_csv(df):
+    return df.to_csv(index=False).encode("utf-8-sig")  # utf-8-sig keeps £ readable in Excel
+
+
+def nn(v):
+    """Turn NaN / pd.NA into None."""
+    return None if (v is None or v is pd.NA or (isinstance(v, float) and math.isnan(v))) else v
+
+
+def scrape_apply_filters(df):
+    ss = st.session_state
+    out = df
+    q = (ss.sc_q or "").strip().lower()
+    if q:
+        out = out[out[C_TITLE].fillna("").str.lower().str.contains(q, regex=False)]
+    if ss.sc_fcat != "All":
+        out = out[out[C_CAT] == ss.sc_fcat]
+    if int(ss.sc_frating) > 0:
+        out = out[out[C_RATING].fillna(0).astype(int) >= int(ss.sc_frating)]
+    sort = ss.sc_sort
+    if sort == "Title (A–Z)":
+        out = out.sort_values(C_TITLE, key=lambda s: s.fillna("").str.lower(), kind="stable")
+    elif sort == "Price (low → high)":
+        out = out.sort_values(C_PRICE, ascending=True, na_position="last", kind="stable")
+    elif sort == "Price (high → low)":
+        out = out.sort_values(C_PRICE, ascending=False, na_position="last", kind="stable")
+    elif sort == "Rating (high → low)":
+        out = out.sort_values(C_RATING, ascending=False, na_position="last", kind="stable")
+    return out
+
+
+def scrape_card_html(rec):
+    """One scraped book as a card in the existing BookLens style (missing values handled)."""
+    title = nn(rec.get(C_TITLE)) or "Title not available"
+    cat = nn(rec.get(C_CAT)) or "Category not available"
+    avail = nn(rec.get(C_AVAIL)) or "Availability not available"
+    price, rating = nn(rec.get(C_PRICE)), nn(rec.get(C_RATING))
+    price_txt = f"£{float(price):,.2f}" if price is not None else "Price not available"
+    stars = ("★" * int(rating) + "☆" * (5 - int(rating))) if rating is not None else None
+    url = safe_url(nn(rec.get(C_URL)))
+    link = (f'<a href="{e(url)}" target="_blank" rel="noopener noreferrer" style="color:#c4b5fd">'
+            f'Open product page ↗</a>') if url else '<span class="bl-author">Product link not available</span>'
+    return (f'<div class="bl-card">{cover_html({"cover_url": nn(rec.get(C_IMG))})}'
+            f'<div class="bl-title">{e(title)}</div><div class="bl-author">{e(cat)}</div>'
+            f'<div class="bl-rating">{stars if stars else "<small>Not rated</small>"}</div>'
+            f'<div><span class="bl-price">{e(price_txt)}</span><span class="bl-tag bl-tag-actual">Scraped</span></div>'
+            f'<div><span class="bl-chip">{e(avail)}</span></div>'
+            f'<div style="margin-top:.35rem;font-size:.85rem">{link}</div></div>')
+
+
+# ---------- Streamlit UI ----------
+def init_scrape_state():
+    ss = st.session_state
+    for k, v in (("scrape_df", None), ("scrape_report", {}), ("sc_categories", None), ("sc_cat_error", None)):
+        if k not in ss:
+            ss[k] = v
+
+
+def retry_scrape_categories():
+    st.session_state.sc_categories = None
+    st.session_state.sc_cat_error = None
+
+
+def clear_scraped():
+    st.session_state.scrape_df = None
+    st.session_state.scrape_report = {}
+    st.toast("Scraped data cleared")
+
+
+def load_scrape_categories():
+    """Load the category list once per session (a failure is remembered so a dead site is not retried on every click)."""
+    ss = st.session_state
+    if ss.sc_categories is None and not ss.sc_cat_error:
+        with st.spinner("Loading the category list from Books to Scrape…"):
+            try:
+                ss.sc_categories = scrape_category_index()
+            except ScrapeError as exc:
+                ss.sc_cat_error = str(exc)
+            except Exception:
+                ss.sc_cat_error = "an unexpected error occurred"
+
+
+def execute_scrape(chosen):
+    ss = st.session_state
+    bar = st.progress(0.0, text="Starting…")
+
+    def on_progress(frac, msg):
+        bar.progress(min(max(float(frac), 0.0), 1.0), text=msg)
+
+    try:
+        rows, rep = run_scrape(chosen, int(ss.sc_pages), on_progress)
+    except Exception as exc:  # last-resort guard: a scraping problem must never crash the app
+        bar.empty()
+        st.error(f"Scraping stopped unexpectedly: {exc}")
+        return
+    bar.empty()
+    new_df = build_scrape_df(rows)
+    if new_df.empty:
+        st.error("No books could be scraped, so the table was left unchanged.")
+        if rep["errors"]:
+            with st.expander(f"Show {len(rep['errors'])} request problem(s)"):
+                st.markdown("\n".join(f"- {e(x)}" for x in rep["errors"][:50]), unsafe_allow_html=True)
+        return
+    prev = ss.scrape_df
+    merged = bool(ss.sc_merge and prev is not None and len(prev))
+    final = scrape_dedupe(pd.concat([prev, new_df], ignore_index=True)) if merged else new_df
+    rep["merged"] = merged
+    rep["new_unique"] = len(new_df)
+    ss.scrape_df, ss.scrape_report = final, rep
+    st.success(f"Scraped {len(new_df):,} unique books from {rep['pages']:,} pages "
+               f"({rep['categories']} categories) in {rep['seconds']} s.")
+    if merged:
+        st.info(f"The table now holds {len(final):,} books; "
+                f"{len(prev) + len(new_df) - len(final):,} book(s) were already there and were not added twice.")
+    if rep["aborted"]:
+        st.warning("The crawl stopped early because several pages failed in a row. "
+                   "The books collected up to that point were kept — try again in a moment.")
+    elif rep["errors"]:
+        st.warning(f"{len(rep['errors'])} page(s) could not be read. The other pages were scraped normally.")
+
+
+def scrape_controls(cats):
+    ss = st.session_state
+    c1, c2 = st.columns([3, 2])
+    c1.radio("What to scrape", ["All categories", "Selected categories"], key="sc_scope", horizontal=True)
+    c2.number_input("Max pages per category (0 = all pages)", min_value=0, max_value=SCRAPE_MAX_PAGES,
+                    step=1, key="sc_pages")
+    if ss.sc_scope == "Selected categories":
+        ss.sc_cats = [c for c in ss.sc_cats if c in cats]
+        st.multiselect("Categories to scrape", list(cats), key="sc_cats")
+        chosen = {c: cats[c] for c in ss.sc_cats}
+    else:
+        chosen = dict(cats)
+    st.checkbox("Add to the books already scraped (duplicates are removed)", key="sc_merge")
+    n = len(chosen)
+    st.caption(f"{n} categor{'y' if n == 1 else 'ies'} selected · up to 20 books per page · "
+               "the scraper pauses briefly between requests to stay polite.")
+    if n == 0:
+        st.warning("Choose at least one category to scrape.")
+    if st.button("🕸️ Start scraping", key="sc_start", type="primary", disabled=n == 0):
+        execute_scrape(chosen)
+
+
+def scrape_results():
+    ss = st.session_state
+    df, rep = ss.scrape_df, ss.scrape_report or {}
+    if df is None or df.empty:
+        st.markdown('<div class="glass">Nothing has been scraped yet. Choose what to scrape above and press '
+                    '<b>Start scraping</b>.</div>', unsafe_allow_html=True)
+        return
+    price, rating = df[C_PRICE].dropna(), df[C_RATING].dropna()
+    k = st.columns(5)
+    k[0].markdown(kpi("Books scraped", f"{len(df):,}", "unique products in the table"), unsafe_allow_html=True)
+    k[1].markdown(kpi("Categories", f"{df[C_CAT].nunique():,}", "in the scraped table"), unsafe_allow_html=True)
+    k[2].markdown(kpi("Average price", f"£{price.mean():,.2f}" if len(price) else "-", "GBP, as shown on the site"),
+                  unsafe_allow_html=True)
+    k[3].markdown(kpi("Average rating", f"{rating.astype(float).mean():.2f}" if len(rating) else "-", "out of 5"),
+                  unsafe_allow_html=True)
+    k[4].markdown(kpi("Pages read", f"{rep.get('pages', 0):,}", "in the last run"), unsafe_allow_html=True)
+    if rep:
+        st.caption(f"Last run: {rep.get('listed', 0):,} listings read in {rep.get('seconds', 0)} s · "
+                   f"{rep.get('duplicates', 0):,} duplicate(s) removed · "
+                   f"{rep.get('skipped', 0):,} incomplete listing(s) skipped · "
+                   f"{len(rep.get('errors', []))} request problem(s).")
+        if rep.get("errors"):
+            with st.expander(f"Show {len(rep['errors'])} request problem(s)"):
+                st.markdown("\n".join(f"- {e(x)}" for x in rep["errors"][:50]), unsafe_allow_html=True)
+    miss = df.isna().sum()
+    miss = miss[miss > 0]
+    if len(miss):
+        st.markdown('<div class="bl-note"><b>Missing data handled:</b> '
+                    + e(", ".join(f"{c}: {int(v)}" for c, v in miss.items()))
+                    + ' record(s) have no value. They were kept, and are shown as “Not available” or left blank.</div>',
+                    unsafe_allow_html=True)
+    else:
+        st.caption("No missing values in the scraped fields.")
+
+    cat_opts = ["All"] + sorted(df[C_CAT].dropna().unique())
+    if ss.sc_fcat not in cat_opts:
+        ss.sc_fcat = "All"
+    f1, f2, f3, f4 = st.columns([3, 2, 1.5, 2])
+    f1.text_input("Search scraped titles", key="sc_q", placeholder="Filter by title")
+    f2.selectbox("Category", cat_opts, key="sc_fcat")
+    f3.selectbox("Minimum rating", [0, 1, 2, 3, 4, 5], key="sc_frating",
+                 format_func=lambda x: "Any" if x == 0 else f"{x}+ stars")
+    f4.selectbox("Sort by", SCRAPE_SORTS, key="sc_sort")
+    view = scrape_apply_filters(df)
+    st.markdown(f"**{len(view):,}** of **{len(df):,}** scraped books shown.")
+    d1, d2, d3 = st.columns(3)
+    d1.download_button("⬇ Download scraped data (CSV)", scrape_csv(df), "booklens_scraped_books.csv",
+                       "text/csv", key="sc_dl_all")
+    if len(view) != len(df):
+        d2.download_button("⬇ Download filtered view (CSV)", scrape_csv(view),
+                           "booklens_scraped_books_filtered.csv", "text/csv", key="sc_dl_view")
+    d3.button("Clear scraped data", key="sc_clear", on_click=clear_scraped)
+
+    t1, t2, t3 = st.tabs(["📋 Table", "🖼️ Gallery", "📊 Summary"])
+    with t1:
+        if view.empty:
+            st.info("No scraped books match these filters.")
+        else:
+            disp = view.copy()
+            for c in (C_TITLE, C_AVAIL, C_CAT):
+                disp[c] = disp[c].fillna("Not available")
+            st.dataframe(disp, hide_index=True, column_config={
+                C_PRICE: st.column_config.NumberColumn(C_PRICE, format="£%.2f"),
+                C_RATING: st.column_config.NumberColumn(C_RATING, format="%d ★"),
+                C_URL: st.column_config.LinkColumn(C_URL),
+                C_IMG: st.column_config.ImageColumn("Book Image")})
+    with t2:
+        if view.empty:
+            st.info("No scraped books match these filters.")
+        else:
+            pages = max(1, math.ceil(len(view) / SCRAPE_GALLERY_PAGE))
+            ss.sc_gpage = max(1, min(int(ss.sc_gpage), pages))
+            st.number_input(f"Gallery page (1–{pages})", min_value=1, max_value=pages, step=1, key="sc_gpage")
+            start = (int(ss.sc_gpage) - 1) * SCRAPE_GALLERY_PAGE
+            chunk = view.iloc[start:start + SCRAPE_GALLERY_PAGE].to_dict("records")
+            for i in range(0, len(chunk), 4):
+                for col, rec in zip(st.columns(4), chunk[i:i + 4]):
+                    col.markdown(scrape_card_html(rec), unsafe_allow_html=True)
+    with t3:
+        st.caption("Charts use all scraped books (the filters above only affect the table and gallery).")
+        a, b = st.columns(2)
+        with a:
+            cc = df[C_CAT].value_counts().head(12)
+            if cc.empty:
+                st.info("No category data.")
+            else:
+                barh(cc.index, cc.values, f"Books per category (top {len(cc)})", "Number of books", "Category")
+        with b:
+            rc = df[C_RATING].dropna().astype(int).value_counts().reindex([1, 2, 3, 4, 5], fill_value=0)
+            if rc.sum() == 0:
+                st.info("No rating data.")
+            else:
+                fig, ax = new_fig(6.5, 3.4)
+                ax.bar([f"{i}★" for i in rc.index], rc.values, color=ACC)
+                for i, v in enumerate(rc.values):
+                    ax.text(i, v, f"{v}", ha="center", va="bottom", color=FG, fontsize=8)
+                finish(fig, ax, "Rating distribution (scraped books)", "Rating", "Number of books")
+                show_fig(fig)
+        a, b = st.columns(2)
+        with a:
+            if price.empty:
+                st.info("No price data.")
+            else:
+                fig, ax = new_fig(6.5, 3.4)
+                sns.histplot(x=price, bins=20, color=ACC, edgecolor=BG, ax=ax)
+                finish(fig, ax, "Price distribution (£)", "Price (£)", "Number of books")
+                show_fig(fig)
+        with b:
+            av = df[C_AVAIL].fillna("Not available").value_counts().head(8)
+            barh(av.index, av.values, "Availability", "Number of books", "Availability")
+
+
+def render_scraping():
+    ss = st.session_state
+    init_scrape_state()
+    section_header("Web Scraping", "Requests + BeautifulSoup on books.toscrape.com — separate from the worldwide API search.")
+    st.markdown('<div class="bl-note"><b>Kept separate on purpose:</b> this section reads the practice website '
+                '<b>books.toscrape.com</b>, whose books and £ prices are fictional. The scraped table lives only here — '
+                'it is never added to the Google Books / Open Library dataset, wishlist, reading list, comparison, '
+                'recommendations or analytics.</div>', unsafe_allow_html=True)
+    load_scrape_categories()
+    if ss.sc_categories:
+        scrape_controls(ss.sc_categories)
+    else:
+        st.error(f"The category list could not be loaded: {ss.sc_cat_error}. "
+                 "Check your internet connection, then try again.")
+        st.button("Try again", key="sc_retry", on_click=retry_scrape_categories)
+    scrape_results()
 
 
 # =====================================================================
@@ -2198,25 +2799,22 @@ RENDERERS = {
     "Book Recommendations": render_recommendations, "Reading List": render_reading_list,
     "Top Rated Books": render_top_rated, "Trending Books": render_trending,
     "Book Analytics": render_analytics, "Sentiment Analysis": render_sentiment,
+    "Web Scraping": render_scraping, "Reports": render_reports,
 }
 
 
 def main():
     init_state()
     restore_ui()
+    if "page_nav" not in st.session_state:
+        st.session_state.page_nav = "🏠 Home"
     inject_css()
-    with st.sidebar:
-        st.markdown(f'<div class="bl-brand">📚 {APP_NAME}</div><div class="bl-brand-sub">{TAGLINE}</div>',
-                    unsafe_allow_html=True)
-        st.radio("Navigation", ["🏠 Home", "📊 Dashboard"], key="page_nav", label_visibility="collapsed")
+    render_sidebar_navigation()
     if st.session_state.page_nav == "📊 Dashboard":
         render_dashboard()
     else:
-        render_nav_bar()
-        RENDERERS[st.session_state.section]()
+        RENDERERS.get(st.session_state.section, render_welcome)()
     for msg in st.session_state.pop("db_errors", [])[:1]:
         st.warning(f"Database notice: {msg}")
     persist_ui()
-
-
 main()
