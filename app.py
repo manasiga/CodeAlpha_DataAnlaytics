@@ -1146,31 +1146,32 @@ def navigate_dashboard():
 
 
 def render_sidebar_navigation():
+    """Compact navigation: sections are revealed from expandable menu groups."""
     ss = st.session_state
     with st.sidebar:
         st.markdown(f'<div class="bl-brand">📚 {APP_NAME}</div><div class="bl-brand-sub">{TAGLINE}</div>',
                     unsafe_allow_html=True)
-        st.caption("MAIN MENU")
-        st.button("📊  Dashboard", key="side_dashboard", use_container_width=True,
-                  type="primary" if ss.page_nav == "📊 Dashboard" else "secondary",
-                  on_click=navigate_dashboard)
+        st.caption("MENU")
         st.button("🏠  Home", key="side_home", use_container_width=True,
                   type="primary" if ss.page_nav != "📊 Dashboard" and ss.section == "Home" else "secondary",
                   on_click=navigate_to, args=("Home",))
+        st.button("📊  Dashboard", key="side_dashboard", use_container_width=True,
+                  type="primary" if ss.page_nav == "📊 Dashboard" else "secondary",
+                  on_click=navigate_dashboard)
 
         groups = {
-            "DISCOVER": ["Explore Worldwide Books", "Book Details", "Book Recommendations", "Top Rated Books", "Trending Books"],
-            "MY LIBRARY": ["Wishlist", "Recently Viewed", "Book Comparison", "Reading List"],
-            "INSIGHTS & TOOLS": ["Book Analytics", "Sentiment Analysis", "Web Scraping", "Reports"],
+            "🌍  DISCOVER BOOKS": ["Explore Worldwide Books", "Book Details", "Book Recommendations", "Top Rated Books", "Trending Books"],
+            "📚  MY LIBRARY": ["Wishlist", "Recently Viewed", "Book Comparison", "Reading List"],
+            "📈  ANALYTICS & TOOLS": ["Book Analytics", "Sentiment Analysis", "Web Scraping", "Reports"],
         }
         for heading, names in groups.items():
-            st.markdown(f'<div class="side-group">{heading}</div>', unsafe_allow_html=True)
-            for name in names:
-                info = SECTION_INFO[name]
-                active = ss.page_nav != "📊 Dashboard" and ss.section == name
-                st.button(f"{info[2]}  {name}", key=f"side_{info[1]}", use_container_width=True,
-                          type="primary" if active else "secondary",
-                          on_click=navigate_to, args=(name,))
+            with st.expander(heading, expanded=ss.page_nav != "📊 Dashboard" and ss.section in names):
+                for name in names:
+                    info = SECTION_INFO[name]
+                    active = ss.page_nav != "📊 Dashboard" and ss.section == name
+                    st.button(f"{info[2]}  {name}", key=f"side_{info[1]}", use_container_width=True,
+                              type="primary" if active else "secondary",
+                              on_click=navigate_to, args=(name,))
         st.markdown("<div class='side-foot'>BookLens · Discover • Explore • Understand</div>",
                     unsafe_allow_html=True)
 
@@ -2301,56 +2302,43 @@ def request_random():
 
 
 def render_welcome():
-    ss = st.session_state
-    st.markdown(f'<div class="hero"><h1>{APP_NAME}</h1><p>{TAGLINE}</p>'
-                '<p style="font-size:.95rem;color:#c4b5fd">Search Google Books and Open Library worldwide, '
-                'compare books, track your reading and explore the data behind them.</p></div>', unsafe_allow_html=True)
-    c1, c2 = st.columns([5, 1.2])
-    c1.text_input("Quick search", key="home_q", placeholder="Search any title, author, ISBN or topic…", label_visibility="collapsed")
-    c2.button("🔍 Search", key="home_search", type="primary", on_click=home_search)
-    cols = st.columns(len(SUGGESTED_SEARCHES))
-    for i, (col, s) in enumerate(zip(cols, SUGGESTED_SEARCHES)):
-        col.button(s[0], key=f"hs_{i}", on_click=quick_search, args=s)
-    k = st.columns(4)
-    k[0].markdown(kpi("Books in dataset", f"{len(ss.pool):,}"), unsafe_allow_html=True)
-    k[1].markdown(kpi("Wishlist", f"{len(ss.wish_ids)}"), unsafe_allow_html=True)
-    k[2].markdown(kpi("Reading list", f"{len(ss.reading)}"), unsafe_allow_html=True)
-    k[3].markdown(kpi("Recently viewed", f"{len(db_recent_ids(200))}"), unsafe_allow_html=True)
-    st.markdown('<div class="bl-h2" style="margin-top:.6rem">Everything in BookLens</div>', unsafe_allow_html=True)
-    names = SECTION_NAMES[1:]
-    for start in range(0, len(names), 3):
-        cols = st.columns(3)
-        for col, name in zip(cols, names[start:start + 3]):
-            s = SECTION_INFO[name]
-            with col:
-                st.markdown(f'<div class="glass" style="min-height:105px;margin-bottom:.4rem"><div class="bl-title" '
-                            f'style="margin-top:0;min-height:0">{s[2]} {e(s[0])}</div>'
-                            f'<div class="bl-author" style="white-space:normal">{e(s[3])}</div></div>',
-                            unsafe_allow_html=True)
-                st.button("Open", key=f"homecard_{name}", on_click=go, args=(name,))
-    st.markdown('<div class="bl-h2" style="margin-top:1rem">🎲 Random book suggestion</div>', unsafe_allow_html=True)
-    st.button("Surprise me with a book", key="rand_btn", on_click=request_random)
-    if ss.random_request:
-        ss.random_request = False
-        if not ss.pool:
-            with st.spinner("Finding a book for you…"):
-                data = fetch_page({"type": "Subject / Category", "q": random.choice(RANDOM_TOPICS), "author": "",
-                                   "category": "Any", "lang": "Any", "country": "Any"}, 1)
-                targets = [register_book(b) for b in data["books"]]
-                db_save_books(targets)
-            if not targets:
-                st.warning("Could not reach the book services right now. Please try again in a moment.")
-        if ss.pool:
-            ss.random_id = random.choice(list(ss.pool.keys()))
-    if ss.random_id and get_book(ss.random_id):
-        _, mid, _ = st.columns([1, 1.2, 1])
-        with mid:
-            book_card(get_book(ss.random_id), "rand")
-    with st.expander("📁 Import a CSV or download your collected data"):
-        data_tools("home")
-    st.caption("Data sources: Google Books API and Open Library API. Covers: Open Library Covers API with Google Books "
-               "thumbnails as fallback. Estimated prices are always labelled and are never store prices. "
-               "The Web Scraping section reads books.toscrape.com separately from these APIs.")
+    """A calm landing page; all tools and pages are accessed from the side menu."""
+    st.markdown(
+        f'<div class="hero"><h1>📚 Welcome to {APP_NAME}</h1>'
+        '<p>Discover books. Explore data. Understand insights.</p>'
+        '<p style="font-size:.98rem;color:#c4b5fd">One place to discover books and understand your reading data.</p></div>',
+        unsafe_allow_html=True)
+    st.markdown('<div class="bl-h2">What is BookLens?</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="glass" style="padding:1.2rem">'
+        '<p>BookLens is a book discovery and data analytics platform. It helps you search books from '
+        'worldwide book catalogues, save and organize books, compare titles, and study book-related data.</p>'
+        '<p style="margin-bottom:0"><b>Purpose:</b> bring book discovery, personal reading organization, '
+        'web scraping, data analysis and sentiment analysis together in one application.</p></div>',
+        unsafe_allow_html=True)
+    st.markdown('<div class="bl-h2">What can you do here?</div>', unsafe_allow_html=True)
+    purpose_rows = [
+        ("🌍 Discover books", "Search worldwide book catalogues and open individual book details."),
+        ("📚 Organize your library", "Save favourites, maintain a reading list and revisit recently viewed books."),
+        ("⇄ Compare and explore", "Compare books and discover recommendations, top-rated and trending titles."),
+        ("📊 Understand the data", "Explore charts, statistics, sentiment analysis and downloadable reports."),
+        ("🕸️ Practice web scraping", "Collect a separate practice dataset using Requests and BeautifulSoup."),
+    ]
+    for icon_title, description in purpose_rows:
+        st.markdown(
+            f'<div class="glass" style="padding:.85rem 1rem;margin:.45rem 0">'
+            f'<div class="bl-title" style="margin:0 0 .25rem">{icon_title}</div>'
+            f'<div class="bl-author" style="white-space:normal">{description}</div></div>',
+            unsafe_allow_html=True)
+    st.markdown('<div class="bl-h2">How to get started</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="glass" style="padding:1rem">'
+        '<b>1.</b> Open the menu on the left side of the screen.<br>'
+        '<b>2.</b> Click a category such as <b>Discover Books</b>, <b>My Library</b> or <b>Analytics & Tools</b>.<br>'
+        '<b>3.</b> Choose the required option inside that category.<br>'
+        '<b>4.</b> Return to Home at any time using the Home button in the menu.</div>',
+        unsafe_allow_html=True)
+    st.caption("Book discovery uses Google Books and Open Library. Web Scraping is a separate practice dataset and is not mixed with the worldwide book collection.")
 
 
 # =====================================================================
